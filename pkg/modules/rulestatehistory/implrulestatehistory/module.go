@@ -137,8 +137,6 @@ func (m *module) GetHistoryStats(ctx context.Context, ruleID string, params rule
 }
 
 func (m *module) RecordRuleStateHistory(ctx context.Context, ruleID string, handledRestart bool, itemsToAdd []rulestatehistorytypes.RuleStateHistory) error {
-	revisedItemsToAdd := map[uint64]rulestatehistorytypes.RuleStateHistory{}
-
 	// the stored state is only read to reconcile the first record after a restart
 	var lastSavedState []rulestatehistorytypes.RuleStateHistory
 	if !handledRestart {
@@ -149,7 +147,17 @@ func (m *module) RecordRuleStateHistory(ctx context.Context, ruleID string, hand
 		}
 	}
 
-	if !handledRestart && len(lastSavedState) > 0 {
+	entries := reconcileRuleStateHistory(lastSavedState, itemsToAdd)
+	if len(entries) == 0 {
+		return nil
+	}
+	return m.store.AddRuleStateHistory(ctx, entries)
+}
+
+func reconcileRuleStateHistory(lastSavedState, itemsToAdd []rulestatehistorytypes.RuleStateHistory) []rulestatehistorytypes.RuleStateHistory {
+	revisedItemsToAdd := map[uint64]rulestatehistorytypes.RuleStateHistory{}
+
+	if len(lastSavedState) > 0 {
 		currentItemsByFingerprint := make(map[uint64]rulestatehistorytypes.RuleStateHistory, len(itemsToAdd))
 		for _, item := range itemsToAdd {
 			currentItemsByFingerprint[item.Fingerprint] = item
@@ -181,20 +189,20 @@ func (m *module) RecordRuleStateHistory(ctx context.Context, ruleID string, hand
 			}
 		}
 
+		// Unchanged fingerprints still contribute to the overall state after a restart.
 		newState := ruletypes.StateInactive
-		for _, item := range revisedItemsToAdd {
+		for _, item := range currentItemsByFingerprint {
 			if item.State == ruletypes.StateFiring || item.State == ruletypes.StateNoData {
 				newState = ruletypes.StateFiring
 				break
 			}
 		}
 
-		if lastSavedState[0].OverallState != newState {
-			for fingerprint, item := range revisedItemsToAdd {
-				item.OverallState = newState
-				item.OverallStateChanged = true
-				revisedItemsToAdd[fingerprint] = item
-			}
+		overallStateChanged := lastSavedState[0].OverallState != newState
+		for fingerprint, item := range revisedItemsToAdd {
+			item.OverallState = newState
+			item.OverallStateChanged = overallStateChanged
+			revisedItemsToAdd[fingerprint] = item
 		}
 	} else {
 		for _, item := range itemsToAdd {
@@ -211,5 +219,5 @@ func (m *module) RecordRuleStateHistory(ctx context.Context, ruleID string, hand
 		entries = append(entries, item)
 	}
 
-	return m.store.AddRuleStateHistory(ctx, entries)
+	return entries
 }
