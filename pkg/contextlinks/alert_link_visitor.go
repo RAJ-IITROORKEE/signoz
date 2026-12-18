@@ -2,6 +2,7 @@ package contextlinks
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -12,6 +13,9 @@ import (
 	"github.com/SigNoz/signoz/pkg/querybuilder"
 	qbtypes "github.com/SigNoz/signoz/pkg/types/querybuildertypes/querybuildertypesv5"
 )
+
+// numberLiteral matches the NUMBER token of grammar/FilterQuery.g4.
+var numberLiteral = regexp.MustCompile(`^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$`)
 
 type WhereClauseRewriter struct {
 	parser.BaseFilterQueryVisitor
@@ -448,10 +452,9 @@ func (r *WhereClauseRewriter) isKeyInWhereClause(key string) bool {
 }
 
 // escapeValueIfNeeded adds single quotes to string values and escapes single quotes within them
-// Numeric and boolean values are returned as-is.
+// Values the filter grammar reads as a single number or boolean are returned as-is.
 func escapeValueIfNeeded(value string) string {
-	// Check if it's a number
-	if _, err := fmt.Sscanf(value, "%f", new(float64)); err == nil {
+	if numberLiteral.MatchString(value) {
 		return value
 	}
 

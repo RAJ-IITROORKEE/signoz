@@ -249,12 +249,62 @@ func TestPrepareFiltersV5(t *testing.T) {
 			expected:    "region='us-east-1' AND service.name='serviceA'",
 			description: "Should create where clause from labels when original is empty",
 		},
+		{
+			name: "missing_labels_starting_with_digits",
+			labels: map[string]string{
+				"host.ip":         "10.0.0.1",
+				"service.version": "1.2.3",
+			},
+			whereClause: "severity_text = 'ERROR'",
+			groupByItems: []qbtypes.GroupByKey{
+				{TelemetryFieldKey: telemetrytypes.TelemetryFieldKey{Name: "host.ip"}},
+				{TelemetryFieldKey: telemetrytypes.TelemetryFieldKey{Name: "service.version"}},
+			},
+			expected:    "(severity_text='ERROR') AND host.ip='10.0.0.1' AND service.version='1.2.3'",
+			description: "Should quote label values that only start with a number",
+		},
+		{
+			name: "group_by_label_starting_with_digits",
+			labels: map[string]string{
+				"k8s.pod.uid": "0b7c2f4e-6d2a-4a0e-9c51-2f6a1c9d8e7b",
+			},
+			whereClause: "k8s.pod.uid IN ('0b7c2f4e-6d2a-4a0e-9c51-2f6a1c9d8e7b', '9f3e1a2b-7c4d-4e5f-8a6b-1c2d3e4f5a6b')",
+			groupByItems: []qbtypes.GroupByKey{
+				{TelemetryFieldKey: telemetrytypes.TelemetryFieldKey{Name: "k8s.pod.uid"}},
+			},
+			expected:    "k8s.pod.uid='0b7c2f4e-6d2a-4a0e-9c51-2f6a1c9d8e7b'",
+			description: "Should quote a group by value that only starts with a number",
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			result := PrepareFilterExpression(tt.labels, tt.whereClause, tt.groupByItems)
 			assert.Equal(t, tt.expected, result, tt.description)
+		})
+	}
+}
+
+func TestEscapeValueIfNeeded(t *testing.T) {
+	testCases := []struct {
+		name     string
+		value    string
+		expected string
+	}{
+		{name: "Integer_Unquoted", value: "200", expected: "200"},
+		{name: "SignedDecimal_Unquoted", value: "-0.25", expected: "-0.25"},
+		{name: "Exponent_Unquoted", value: "6.02e23", expected: "6.02e23"},
+		{name: "Bool_Unquoted", value: "TRUE", expected: "TRUE"},
+		{name: "IPAddress_Quoted", value: "192.168.1.20", expected: "'192.168.1.20'"},
+		{name: "LeadingTimestamp_Quoted", value: "2026-12-17 10:15:00 ERROR payment failed", expected: "'2026-12-17 10:15:00 ERROR payment failed'"},
+		{name: "LeadingSpace_Quoted", value: " 42", expected: "' 42'"},
+		{name: "Infinity_Quoted", value: "+Inf", expected: "'+Inf'"},
+		{name: "HexFloat_Quoted", value: "0x1p-2", expected: "'0x1p-2'"},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			assert.Equal(t, testCase.expected, escapeValueIfNeeded(testCase.value))
 		})
 	}
 }
